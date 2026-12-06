@@ -149,14 +149,18 @@ int main(int argc, char* argv[]) {
 
   // Every process must get the same number of processes. Process 1 is the
   // leader that is paused and process 2 the one that takes over, for any count.
-  int nr_procs = argc > 5 ? atoi(argv[5]) : 3;
-  if (nr_procs < 3) {
+  // The ids are 1..nr_procs. The arithmetic on nr_procs is unsigned: since it
+  // is only known at run time, signed arithmetic in the comparisons trips
+  // -Wstrict-overflow=5 (an error with -Werror) on GCC 7.
+  int nr_procs_arg = argc > 5 ? atoi(argv[5]) : 3;
+  if (nr_procs_arg < 3) {
     throw std::runtime_error("Need at least 3 processes");
   }
+  auto nr_procs = static_cast<unsigned>(nr_procs_arg);
 
   constexpr int minimum_id = 1;
   int id = atoi(argv[1]);
-  if (id < minimum_id || id >= minimum_id + nr_procs) {
+  if (id < minimum_id || static_cast<unsigned>(id) > nr_procs) {
     throw std::runtime_error("Invalid id");
   }
 
@@ -165,9 +169,9 @@ int main(int argc, char* argv[]) {
   int settle_ms = atoi(argv[4]);
 
   std::vector<int> remote_ids;
-  for (int i = 0, min_id = minimum_id; i < nr_procs; i++, min_id++) {
-    if (min_id != id) {
-      remote_ids.push_back(min_id);
+  for (unsigned p = 1; p <= nr_procs; p++) {
+    if (static_cast<int>(p) != id) {
+      remote_ids.push_back(static_cast<int>(p));
     }
   }
 
@@ -189,7 +193,8 @@ int main(int argc, char* argv[]) {
   // Wait enough time for the consensus to become ready. Process 1 starts
   // proposing last, once the others are waiting.
   std::cout << "Wait some time" << std::endl;
-  std::this_thread::sleep_for(std::chrono::seconds(5 + nr_procs - id));
+  std::this_thread::sleep_for(
+      std::chrono::seconds(5 + nr_procs - static_cast<unsigned>(id)));
 
   std::vector<uint8_t> payload(payload_size + 1);
   mkrndstr_ipa(payload_size, &payload[0]);
