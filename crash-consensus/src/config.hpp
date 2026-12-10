@@ -38,6 +38,12 @@ static constexpr int followerThreadBankB_ID = 18;
 // override them:
 //   DORY_HB_MAX_SCORE: maximum score of a replica (at least 3)
 //   DORY_HB_SCAN_US:   busy-wait this many us between scans, on every replica
+//   DORY_HB_STARTUP_GRACE_MS: after the heartbeat starts, do not ask to become
+//                      leader for this many ms. The replicas leave the
+//                      connection barrier up to ~20ms apart (the registry is
+//                      polled every 20ms), and with a fast scan a replica that
+//                      starts first would otherwise declare the others dead
+//                      and compete for leadership with process 1.
 struct HeartbeatConfig {
   HeartbeatConfig() {
     if (char const *env = std::getenv("DORY_HB_MAX_SCORE")) {
@@ -48,13 +54,18 @@ struct HeartbeatConfig {
       scanIntervalUs = std::stoi(env);
     }
 
-    if (maxScore < 3 || scanIntervalUs < 0) {
+    if (char const *env = std::getenv("DORY_HB_STARTUP_GRACE_MS")) {
+      startupGraceMs = std::stoi(env);
+    }
+
+    if (maxScore < 3 || scanIntervalUs < 0 || startupGraceMs < 0) {
       throw std::runtime_error("Invalid heartbeat configuration");
     }
   }
 
   int maxScore = 50;
   int scanIntervalUs = 0;  // 0 keeps the default sleep-based scanning
+  int startupGraceMs = 1000;
 };
 
 struct ThreadConfig {

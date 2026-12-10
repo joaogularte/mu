@@ -44,6 +44,8 @@ class LeaderHeartbeat {
     ConsensusConfig::HeartbeatConfig config;
     history_length = config.maxScore;
     busy_scanning = config.scanIntervalUs > 0;
+    grace_until = std::chrono::steady_clock::now() +
+                  std::chrono::milliseconds(config.startupGraceMs);
 
     rcs = &(ctx->cc.ce.connections());
     my_id = ctx->cc.my_id;
@@ -200,7 +202,11 @@ class LeaderHeartbeat {
     //   std::cout << std::endl;
     // }
 
-    if (leader_pid() == ctx->cc.my_id) {
+    // During the startup grace period the scores still evolve, but nobody
+    // asks for leadership, so that every heartbeat is running before the
+    // first election (see DORY_HB_STARTUP_GRACE_MS).
+    if (leader_pid() == ctx->cc.my_id &&
+        std::chrono::steady_clock::now() >= grace_until) {
       want_leader.store(true);
     } else if (!busy_scanning) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -258,6 +264,7 @@ class LeaderHeartbeat {
   LeaderContext *ctx;
   std::atomic<bool> want_leader;
   bool busy_scanning = false;
+  std::chrono::steady_clock::time_point grace_until;
   std::map<int, ReliableConnection> *rcs;
   ReliableConnection *loopback;
 
