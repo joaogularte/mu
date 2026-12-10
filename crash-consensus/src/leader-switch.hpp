@@ -4,7 +4,11 @@
 #include "log.hpp"
 #include "message-identifier.hpp"
 
+#include <atomic>
+#include <chrono>
+#include <cstdint>
 #include <iterator>
+#include <limits>
 #include <set>
 
 #include "context.hpp"
@@ -44,8 +48,6 @@ class LeaderHeartbeat {
     ConsensusConfig::HeartbeatConfig config;
     history_length = config.maxScore;
     busy_scanning = config.scanIntervalUs > 0;
-    grace_until = std::chrono::steady_clock::now() +
-                  std::chrono::milliseconds(config.startupGraceMs);
 
     rcs = &(ctx->cc.ce.connections());
     my_id = ctx->cc.my_id;
@@ -80,6 +82,17 @@ class LeaderHeartbeat {
   }
 
   void retract() { want_leader.store(false); }
+
+  // Lets this process ask for leadership DORY_HB_STARTUP_GRACE_MS from now.
+  // Called once the consensus thread runs: before that, nobody serves the
+  // permission requests. The scanner keeps a single pending request, so
+  // requests that arrive meanwhile overwrite each other, and a requester
+  // whose request is lost waits forever for its approval.
+  void armStartupGrace() {
+    ConsensusConfig::HeartbeatConfig config;
+    grace_until_ns.store(steadyNowNs() +
+                         static_cast<int64_t>(config.startupGraceMs) * 1000000);
+  }
 
   void scanHeartbeats() {
     if (outstanding_pids.find(my_id) == outstanding_pids.end()) {
@@ -202,11 +215,10 @@ class LeaderHeartbeat {
     //   std::cout << std::endl;
     // }
 
-    // During the startup grace period the scores still evolve, but nobody
-    // asks for leadership, so that every heartbeat is running before the
-    // first election (see DORY_HB_STARTUP_GRACE_MS).
+    // Until the startup grace period ends the scores still evolve, but nobody
+    // asks for leadership (see armStartupGrace).
     if (leader_pid() == ctx->cc.my_id &&
-        std::chrono::steady_clock::now() >= grace_until) {
+        steadyNowNs() >= grace_until_ns.load()) {
       want_leader.store(true);
     } else if (!busy_scanning) {
       std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -264,7 +276,14 @@ class LeaderHeartbeat {
   LeaderContext *ctx;
   std::atomic<bool> want_leader;
   bool busy_scanning = false;
-  std::chrono::steady_clock::time_point grace_until;
+  // Never ask for leadership until armStartupGrace is called
+  std::atomic<int64_t> grace_until_ns{std::numeric_limits<int64_t>::max()};
+
+  static int64_t steadyNowNs() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+  }
   std::map<int, ReliableConnection> *rcs;
   ReliableConnection *loopback;
 
@@ -890,6 +909,8 @@ class LeaderElection {
   uint64_t lastPermissionSwitchNs() const {
     return leader_switcher.lastPermissionSwitchNs();
   }
+
+  void armStartupGrace() { leader_heartbeat.armStartupGrace(); }
 
  private:
   void startHeartbeat() {

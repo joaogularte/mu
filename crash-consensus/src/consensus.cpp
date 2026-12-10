@@ -42,6 +42,9 @@ void RdmaConsensus::spawn_follower() {
     bool force_permission_request = false;
     am_I_leader.store(false);
 
+    // From now on this process serves permission requests
+    leader_election->armStartupGrace();
+
     while (true) {
       bool asked_reset = ask_reset.load();
       if (asked_reset) {
