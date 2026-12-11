@@ -1,0 +1,3 @@
+metric,samples,p1_ns,p50_ns,p99_ns,mean_ns,max_ns
+total,1000,610323,645641,686825,646695,695707
+permissions,1000,72608,78121,106067,82627,127087
